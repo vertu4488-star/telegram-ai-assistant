@@ -19,6 +19,7 @@ from aiogram.types import CallbackQuery, Message, FSInputFile
 
 from app.ai.gemini import gemini_service
 from app.bot.keyboards import get_main_inline_keyboard, get_new_chat_confirm_keyboard
+from app.bot.repair_context import parse_start_context, repair_context_from_history
 from app.config import settings
 from app.services.message_service import MessageService
 from app.services.user_service import UserService
@@ -183,6 +184,32 @@ async def send_typing_action_loop(bot, chat_id: int, stop_event: asyncio.Event) 
 @router.message(CommandStart())
 async def handle_start(message: Message) -> None:
     """Handle /start command with a friendly bilingual welcome."""
+    # Website links carry an allowlisted model/service, not arbitrary prompt text.
+    # Save the actual start command in the existing conversation store; no new
+    # customer notification is sent until the customer writes a message.
+    if message.from_user and message.chat.type == "private":
+        context = parse_start_context(message.text or "")
+        try:
+            await MessageService.save_user_message(
+                telegram_id=message.from_user.id,
+                content=message.text or "/start",
+            )
+        except Exception:
+            logger.warning("Could not persist website repair context")
+            if context:
+                await message.answer(
+                    "Не удалось сохранить выбранную услугу. Укажите модель и вид ремонта в сообщении.",
+                    parse_mode=None,
+                )
+                return
+        if context:
+            await message.answer(
+                f"Вы выбрали: {context}.\n"
+                "Напишите ваш вопрос или опишите неисправность. "
+                "Мы передадим специалисту выбранную модель, услугу и ваше сообщение.",
+                parse_mode=None,
+            )
+            return
     first_name = message.from_user.first_name if message.from_user else "друг"
     welcome_text = (
         f"👋 **Здравствуйте, {first_name}!**\n\n"
@@ -552,11 +579,7 @@ async def handle_user_text_message(message: Message) -> None:
         )
     )
 
-    lead_label = classify_lead_message(user_prompt)
-    lead_task = (
-        asyncio.create_task(notify_owner_about_lead(message, user_prompt, lead_label))
-        if lead_label else None
-    )
+    lead_task = None
 
     try:
         # 1. Persist user message
@@ -578,9 +601,19 @@ async def handle_user_text_message(message: Message) -> None:
         except Exception as exc:
             logger.error("Failed to fetch conversation history: %s", exc)
 
+        # Website context is interpreted only from validated user /start messages.
+        context, first_reply = repair_context_from_history(history) if message.chat.type == "private" else (None, False)
+        lead_label = classify_lead_message(user_prompt)
+        if context and first_reply and not lead_label:
+            lead_label = "Обращение со страницы ремонта"
+        if lead_label:
+            lead_text = f"Выбрано на сайте: {context}\n{user_prompt}" if context else user_prompt
+            lead_task = asyncio.create_task(notify_owner_about_lead(message, lead_text, lead_label))
+        ai_prompt = f"Выбранная на сайте модель и услуга: {context}\nВопрос клиента: {user_prompt}" if context else user_prompt
+
         # 4. Generate AI response via Gemini
         ai_response = await gemini_service.generate_response(
-            prompt=user_prompt,
+            prompt=ai_prompt,
             history_messages=history,
         )
 
