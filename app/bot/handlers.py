@@ -221,6 +221,7 @@ REPAIR_MODELS = {
     "xs": "iPhone XS",
 }
 REPAIR_SERVICES = {
+    "general": "Ремонт (услугу уточнить)",
     "display": "Замена дисплея",
     "battery": "Замена аккумулятора",
     "camera": "Замена основной камеры",
@@ -233,7 +234,7 @@ REPAIR_PROMPT = "Запись с сайта: "
 
 def website_repair_selection(command: str) -> Optional[str]:
     parts = command.split(maxsplit=1)
-    if len(parts) != 2:
+    if len(parts) != 2 or parts[0].split("@", 1)[0] != "/start" or len(parts[1]) > 64:
         return None
     fields = parts[1].split("_")
     if len(fields) not in (2, 3) or fields[0] != "repair":
@@ -603,6 +604,13 @@ async def handle_website_repair(message: Message) -> None:
     if parent.from_user.id != message.bot.id or not message.from_user:
         return
     selection = parent.text.splitlines()[0][len(REPAIR_PROMPT):]
+    # Only the bot’s own exact, allowlisted booking prompt may be forwarded.
+    allowed = set(REPAIR_MODELS.values()) | {
+        f"{model} — {service}" for model in REPAIR_MODELS.values() for service in REPAIR_SERVICES.values()
+    }
+    if selection not in allowed:
+        await message.answer("Выберите модель и услугу заново на сайте ремонт-яблока.рф.")
+        return
     user = message.from_user
     contact = f"@{user.username}" if user.username else user.full_name
     try:
