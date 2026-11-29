@@ -13,9 +13,9 @@ from typing import List, Optional
 
 from aiogram import F, Router
 from aiogram.enums import ChatAction, ParseMode
-from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command, CommandStart
-from aiogram.types import CallbackQuery, Message, FSInputFile
+from aiogram.types import CallbackQuery, Message, FSInputFile, ForceReply
 
 from app.ai.gemini import gemini_service
 from app.bot.keyboards import get_main_inline_keyboard, get_new_chat_confirm_keyboard
@@ -180,9 +180,82 @@ async def send_typing_action_loop(bot, chat_id: int, stop_event: asyncio.Event) 
 # ---------------------------------------------------------------------------
 
 
+REPAIR_MODELS = {
+    "11-pro-max": "iPhone 11 Pro Max",
+    "11-pro": "iPhone 11 Pro",
+    "11": "iPhone 11",
+    "12-mini": "iPhone 12 mini",
+    "12-pro-max": "iPhone 12 Pro Max",
+    "12-pro": "iPhone 12 Pro",
+    "12": "iPhone 12",
+    "13-mini": "iPhone 13 mini",
+    "13-pro-max": "iPhone 13 Pro Max",
+    "13-pro": "iPhone 13 Pro",
+    "13": "iPhone 13",
+    "14-plus": "iPhone 14 Plus",
+    "14-pro-max": "iPhone 14 Pro Max",
+    "14-pro": "iPhone 14 Pro",
+    "14": "iPhone 14",
+    "15-plus": "iPhone 15 Plus",
+    "15-pro-max": "iPhone 15 Pro Max",
+    "15-pro": "iPhone 15 Pro",
+    "15": "iPhone 15",
+    "16-plus": "iPhone 16 Plus",
+    "16-pro-max": "iPhone 16 Pro Max",
+    "16-pro": "iPhone 16 Pro",
+    "16": "iPhone 16",
+    "16e": "iPhone 16e",
+    "17-air": "iPhone 17 Air",
+    "17-pro-max": "iPhone 17 Pro Max",
+    "17-pro": "iPhone 17 Pro",
+    "17": "iPhone 17",
+    "7-plus": "iPhone 7 Plus",
+    "7": "iPhone 7",
+    "8-plus": "iPhone 8 Plus",
+    "8": "iPhone 8",
+    "se-2020": "iPhone SE 2020",
+    "se-2022": "iPhone SE 2022",
+    "x": "iPhone X",
+    "xr": "iPhone XR",
+    "xs-max": "iPhone XS Max",
+    "xs": "iPhone XS",
+}
+REPAIR_SERVICES = {
+    "general": "Ремонт (услугу уточнить)",
+    "display": "Замена дисплея",
+    "battery": "Замена аккумулятора",
+    "camera": "Замена основной камеры",
+    "charging-port": "Замена разъёма зарядки",
+    "back-glass": "Замена задней панели",
+    "speaker": "Ремонт динамика",
+}
+REPAIR_PROMPT = "Запись с сайта: "
+
+
+def website_repair_selection(command: str) -> Optional[str]:
+    parts = command.split(maxsplit=1)
+    if len(parts) != 2 or parts[0].split("@", 1)[0] != "/start" or len(parts[1]) > 64:
+        return None
+    fields = parts[1].split("_")
+    if len(fields) not in (2, 3) or fields[0] != "repair":
+        return None
+    model = REPAIR_MODELS.get(fields[1])
+    if not model or (len(fields) == 3 and fields[2] not in REPAIR_SERVICES):
+        return None
+    return model if len(fields) == 2 else f"{model} — {REPAIR_SERVICES[fields[2]]}"
+
+
 @router.message(CommandStart())
 async def handle_start(message: Message) -> None:
     """Handle /start command with a friendly bilingual welcome."""
+    selection = website_repair_selection(message.text or "")
+    if selection and message.chat.type == "private":
+        await message.answer(
+            f"{REPAIR_PROMPT}{selection}\nОтветьте на это сообщение: опишите проблему "
+            "или укажите удобное время. Мастер получит ваш ответ вместе с выбранной моделью.",
+            reply_markup=ForceReply(selective=True), parse_mode=None,
+        )
+        return
     first_name = message.from_user.first_name if message.from_user else "друг"
     welcome_text = (
         f"👋 **Здравствуйте, {first_name}!**\n\n"
@@ -523,6 +596,34 @@ async def callback_about(callback: CallbackQuery) -> None:
 # ---------------------------------------------------------------------------
 # General Text Message Handler
 # ---------------------------------------------------------------------------
+
+
+@router.message(F.chat.type == "private", F.text & ~F.text.startswith("/"), F.reply_to_message.text.startswith(REPAIR_PROMPT), F.reply_to_message.from_user.is_bot)
+async def handle_website_repair(message: Message) -> None:
+    parent = message.reply_to_message
+    if parent.from_user.id != message.bot.id or not message.from_user:
+        return
+    selection = parent.text.splitlines()[0][len(REPAIR_PROMPT):]
+    # Only the bot’s own exact, allowlisted booking prompt may be forwarded.
+    allowed = set(REPAIR_MODELS.values()) | {
+        f"{model} — {service}" for model in REPAIR_MODELS.values() for service in REPAIR_SERVICES.values()
+    }
+    if selection not in allowed:
+        await message.answer("Выберите модель и услугу заново на сайте ремонт-яблока.рф.")
+        return
+    user = message.from_user
+    contact = f"@{user.username}" if user.username else user.full_name
+    try:
+        await message.bot.send_message(
+            OWNER_TELEGRAM_ID,
+            f"Заявка с сайта New iPhone Service\n{selection}\nКлиент: {contact}\n"
+            f"Telegram: tg://user?id={user.id}\n\n{message.text[:3200]}", parse_mode=None,
+        )
+    except TelegramAPIError:
+        logger.exception("Website repair request delivery failed")
+        await message.answer("Не удалось подтвердить доставку заявки. Свяжитесь с мастером: @PAVEL_NEW_IPHONE_SERVICE.")
+        return
+    await message.answer("Заявка передана мастеру. Время визита согласуем с вами в Telegram.")
 
 
 @router.message(F.text & ~F.text.startswith("/"))
