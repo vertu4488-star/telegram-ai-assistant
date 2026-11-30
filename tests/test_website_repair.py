@@ -20,6 +20,11 @@ def test_every_website_payload():
             assert website_repair_selection("/start " + payload) == f"{model} — {service}"
 
 
+def test_calculator_cleaning_payload_for_all_models():
+    for slug, model in REPAIR_MODELS.items():
+        assert website_repair_selection(f"/start repair_{slug}_cleaning") == f"{model} — Чистка устройства"
+
+
 @pytest.mark.parametrize("command", [
     "/start", "/start repair_fake_display", "/start repair_15_fake",
     "/start repair_15_display_extra", "/start repair_15_display?x",

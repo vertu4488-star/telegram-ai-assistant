@@ -228,6 +228,7 @@ REPAIR_SERVICES = {
     "charging-port": "Замена разъёма зарядки",
     "back-glass": "Замена задней панели",
     "speaker": "Ремонт динамика",
+    "cleaning": "Чистка устройства",
 }
 REPAIR_PROMPT = "Запись с сайта: "
 
