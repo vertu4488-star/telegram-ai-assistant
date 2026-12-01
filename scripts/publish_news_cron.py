@@ -6,6 +6,32 @@ import time
 import urllib.error
 import urllib.request
 from zoneinfo import ZoneInfo
+import urllib.parse
+
+def warm_service(url: str) -> None:
+    """Wake the free web service before starting a publication request."""
+    parsed = urllib.parse.urlsplit(url)
+    health_url = urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, "/health", "", "")
+    )
+    for attempt in range(1, 3):
+        try:
+            request = urllib.request.Request(
+                health_url, method="GET",
+                headers={"Accept": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=60) as response:
+                if response.status == 200:
+                    print("News preflight: service healthy", flush=True)
+                    return
+        except (TimeoutError, urllib.error.URLError, OSError) as exc:
+            # Do not log request URLs or secrets.
+            print(f"News preflight attempt {attempt}/2: {type(exc).__name__}", flush=True)
+        if attempt < 2:
+            time.sleep(5)
+    # The existing idempotent POST retries remain available even if preflight fails.
+    print("News preflight unconfirmed; proceeding with publication retries", flush=True)
+
 
 def main() -> None:
     url = os.environ["PUBLISH_URL"].strip()
@@ -24,6 +50,7 @@ def main() -> None:
         },
         method="POST",
     )
+    warm_service(url)
     # Render's free web service may be waking from sleep when the scheduled
     # job calls it. Retry transient timeouts and gateway/network errors. The
     # slot_key makes the publishing endpoint idempotent, so retries won't
