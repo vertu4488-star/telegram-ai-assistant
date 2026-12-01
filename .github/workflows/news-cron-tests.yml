@@ -1,0 +1,28 @@
+name: News cron regression tests
+on:
+  pull_request:
+    paths:
+      - 'scripts/publish_news_cron.py'
+      - 'tests/test_publish_news_cron.py'
+      - '.github/workflows/news-cron-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/publish_news_cron.py'
+      - 'tests/test_publish_news_cron.py'
+      - '.github/workflows/news-cron-tests.yml'
+permissions:
+  contents: read
+jobs:
+  news-cron:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run isolated cron tests (no Telegram, no production requests)
+        run: python -m unittest discover -s tests -p test_publish_news_cron.py -v
