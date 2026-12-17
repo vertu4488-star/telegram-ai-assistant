@@ -115,6 +115,8 @@ async def public_security_headers(request: Request, call_next):
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
     response.headers["Cache-Control"] = "no-store"
+    # This is a machine-to-machine service, not a searchable website.
+    response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
     return response
 
 
