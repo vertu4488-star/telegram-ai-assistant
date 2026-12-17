@@ -5,6 +5,7 @@ import logging
 import hmac
 import re
 import asyncio
+from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -26,6 +27,16 @@ from app.main import build_dispatcher
 
 logger = logging.getLogger(__name__)
 WEBHOOK_PATH = "/telegram/webhook"
+
+
+def webhook_public_url() -> str:
+    """Keep the existing Render origin until a verified custom domain is configured."""
+    origin = (os.getenv("TELEGRAM_WEBHOOK_BASE_URL", "").strip() or
+              os.getenv("RENDER_EXTERNAL_URL", "").strip()).rstrip("/")
+    parsed = urlsplit(origin)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+        raise RuntimeError("Telegram webhook requires a valid HTTPS origin")
+    return origin + WEBHOOK_PATH
 
 
 @asynccontextmanager
@@ -71,11 +82,7 @@ async def lifespan(app: FastAPI):
     # Scheduled publishing is handled only by the dedicated Render Cron Job.
     # Do not start a second in-process scheduler: overlapping deploys can duplicate posts.
 
-    render_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
-    if not render_url:
-        raise RuntimeError("RENDER_EXTERNAL_URL is not available")
-
-    webhook_url = render_url + WEBHOOK_PATH
+    webhook_url = webhook_public_url()
 
     # Webhook and polling are mutually exclusive. Registering the webhook
     # here makes the current deployment the single Telegram update consumer.
@@ -160,7 +167,7 @@ async def ready(request: Request):
         raise HTTPException(status_code=503, detail="chat_database_unavailable") from None
     if not settings.GEMINI_API_KEY:
         raise HTTPException(status_code=503, detail="ai_key_not_configured")
-    expected = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/") + WEBHOOK_PATH
+    expected = webhook_public_url()
     try:
         webhook_info = await asyncio.wait_for(
             request.app.state.bot.get_webhook_info(), timeout=6.0
