@@ -8,6 +8,24 @@ import urllib.request
 from zoneinfo import ZoneInfo
 import urllib.parse
 
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never forward the publication credential to a redirect destination."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def open_request(request, timeout):
+    return urllib.request.build_opener(NoRedirect()).open(request, timeout=timeout)
+
+
+def validate_publish_url(url: str) -> None:
+    parsed = urllib.parse.urlsplit(url)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username
+            or parsed.password or parsed.query or parsed.fragment):
+        raise RuntimeError("PUBLISH_URL must be HTTPS without credentials, query or fragment")
+
 def warm_service(url: str) -> None:
     """Wake the free web service before starting a publication request."""
     parsed = urllib.parse.urlsplit(url)
@@ -20,7 +38,7 @@ def warm_service(url: str) -> None:
                 health_url, method="GET",
                 headers={"Accept": "application/json"},
             )
-            with urllib.request.urlopen(request, timeout=60) as response:
+            with open_request(request, timeout=60) as response:
                 if response.status == 200:
                     print("News preflight: service healthy", flush=True)
                     return
@@ -38,6 +56,7 @@ def main() -> None:
     secret = os.environ["NEWS_PUBLISH_SECRET"].strip()
     if not url or not secret:
         raise RuntimeError("PUBLISH_URL and NEWS_PUBLISH_SECRET must be configured")
+    validate_publish_url(url)
 
     slot_key = datetime.datetime.now(ZoneInfo("Asia/Novosibirsk")).strftime("%Y-%m-%d-%H")
     payload = json.dumps({"slot_key": slot_key}).encode("utf-8")
@@ -55,22 +74,26 @@ def main() -> None:
     # job calls it. Retry transient timeouts and gateway/network errors. The
     # slot_key makes the publishing endpoint idempotent, so retries won't
     # create duplicate posts if Telegram accepted a post but the response was lost.
-    last_error: Exception | None = None
     for attempt in range(1, 4):
         try:
-            with urllib.request.urlopen(request, timeout=180) as response:
-                body = response.read().decode("utf-8", errors="replace")
+            with open_request(request, timeout=180) as response:
                 print(f"HTTP {response.status}")
-                print(body)
-                if response.status >= 400:
+                # Response bodies can contain upstream credentials or customer data.
+                if not 200 <= response.status < 300:
                     raise RuntimeError(f"News endpoint returned HTTP {response.status}")
                 return
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            exc.close()
+            print(f"Publish attempt {attempt}/3: HTTP {code}", flush=True)
+            if code not in (408, 429, 500, 502, 503, 504):
+                raise RuntimeError(f"News endpoint rejected publication: HTTP {code}") from None
         except (TimeoutError, urllib.error.URLError, OSError) as exc:
-            last_error = exc
-            print(f"Publish attempt {attempt}/3 failed: {type(exc).__name__}: {exc}", flush=True)
-            if attempt < 3:
-                time.sleep(10 * attempt)
-    raise RuntimeError(f"News publishing failed after 3 attempts: {last_error}") from last_error
+            print(f"Publish attempt {attempt}/3 failed: {type(exc).__name__}", flush=True)
+        if attempt < 3:
+            time.sleep(10 * attempt)
+    raise RuntimeError("News publishing failed after 3 attempts") from None
 
 if __name__ == "__main__":
     main()
+
