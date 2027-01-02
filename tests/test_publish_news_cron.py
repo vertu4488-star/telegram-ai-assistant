@@ -70,8 +70,8 @@ class NewsCronTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "News publishing failed after 3 attempts"):
             self.run_cron([FakeResponse(), TimeoutError(), TimeoutError(), TimeoutError()])
 
-    def test_permanent_http_error_does_not_retry_or_expose_detail(self):
-        for code in (301, 302, 307, 308, 400, 401, 403, 404):
+    def test_non_retryable_http_error_does_not_retry_or_expose_detail(self):
+        for code in (301, 302, 307, 308, 400, 401, 403, 404, 429):
             with self.subTest(code=code):
                 error = cron.urllib.error.HTTPError(
                     "https://example.invalid/secret-value", code,

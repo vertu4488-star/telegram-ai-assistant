@@ -86,7 +86,9 @@ def main() -> None:
             code = exc.code
             exc.close()
             print(f"Publish attempt {attempt}/3: HTTP {code}", flush=True)
-            if code not in (408, 429, 500, 502, 503, 504):
+            # Rate limiting must not use our fixed transient-error backoff.
+            # End this invocation; do not retry before an unknown server deadline.
+            if code not in (408, 500, 502, 503, 504):
                 raise RuntimeError(f"News endpoint rejected publication: HTTP {code}") from None
         except (TimeoutError, urllib.error.URLError, OSError) as exc:
             print(f"Publish attempt {attempt}/3 failed: {type(exc).__name__}", flush=True)
